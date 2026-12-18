@@ -326,7 +326,7 @@ end
 -- Register once per scope per pass. Between updates the wrappers simply
 -- forward calls. Never keep one while comparing the finished look.
 local styleEpoch=0
-local tested=host.VERSION=="3.0.1" or host.VERSION=="3.0" or host.VERSION=="2.8.6"
+local tested=host.VERSION=="3.0.2" or host.VERSION=="3.0.1" or host.VERSION=="3.0" or host.VERSION=="2.8.6"
 if tested and type(host.On)=="function" then
     host.On("StyleChanged",function() styleEpoch=styleEpoch+1 end)
 end

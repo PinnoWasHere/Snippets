@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Snippets (DaylightUI Plugin)
 ## Notes: Design your HUD in game. Browse looks, preview changes and keep named drafts.
-## Version: 0.9.1
+## Version: 0.9.2
 ## IconTexture: Interface\AddOns\DaylightUI\Media\ui-section-frames.png
 ## AddonCompartmentFunc: Snippets_OpenDesign
 ## Category: DaylightUI Plugins
