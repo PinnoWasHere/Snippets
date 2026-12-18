@@ -1,0 +1,8 @@
+<Bindings>
+    <Binding name="SNIPPETS_PICK" header="SNIPPETS">
+        if SnippetsQuickEdit then SnippetsQuickEdit("pick") end
+    </Binding>
+    <Binding name="SNIPPETS_CURSOR">
+        if SnippetsQuickEdit then SnippetsQuickEdit("cursor") end
+    </Binding>
+</Bindings>
