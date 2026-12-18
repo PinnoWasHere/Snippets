@@ -1,0 +1,14 @@
+package-as: Snippets
+
+# Publish the game files only. Dotfiles and .github are excluded by the packager.
+ignore:
+  - README.md
+  - LICENSE
+  - CHANGELOG.md
+
+required-dependencies:
+  - daylightui
+
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown

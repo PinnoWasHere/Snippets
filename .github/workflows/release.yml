@@ -1,0 +1,95 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    if: github.repository == 'PinnoWasHere/Snippets' && github.event.created && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the tag and select this release's notes
+        shell: python
+        run: |
+          import os, re, subprocess
+          from pathlib import Path
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          toc = Path("Snippets.toc").read_text(encoding="utf-8-sig")
+          versions = re.findall(r"^## Version: (\S+)$", toc, re.M)
+          if not re.fullmatch(r"v\d+\.\d+\.\d+(?:-(?:alpha|beta)[.\d]*)?", tag) or versions != [tag[1:]]:
+              raise SystemExit("Tag must match the version in Snippets.toc, prefixed with v.")
+          if re.findall(r"^## X-Curse-Project-ID: (\S+)$", toc, re.M) != ["1883451"]:
+              raise SystemExit("Missing or incorrect Snippets CurseForge project ID.")
+          subprocess.run(["git", "merge-base", "--is-ancestor", "HEAD", "origin/main"], check=True)
+
+          # Both upload destinations read this same file from the temporary checkout.
+          path = Path("CHANGELOG.md")
+          header, _, body = path.read_text(encoding="utf-8-sig").lstrip().partition("\n")
+          notes = re.split(r"(?m)^#{1,2}[ \t]+", body, maxsplit=1)[0].strip()
+          if header.rstrip() != f"## Snippets {tag[1:]}" or not notes:
+              raise SystemExit("The newest changelog section must match the tag and contain notes.")
+          path.write_text(f"{header.rstrip()}\n\n{notes}\n", encoding="utf-8")
+
+      - name: Stage the player files without upload credentials
+        uses: BigWigsMods/packager@01e8631a69c69d7654c788d152630d5fed9e3812 # v2.7.0
+        with:
+          args: -d -z -e -l -u
+          pandoc: 'false'
+
+      - name: Check the staged files against the addon
+        shell: python
+        env:
+          HAS_CF_KEY: ${{ secrets.CF_API_KEY != '' }}
+        run: |
+          import os, re
+          from pathlib import Path
+
+          if os.environ["HAS_CF_KEY"] != "true":
+              raise SystemExit("Configure the repository secret CF_API_KEY before releasing.")
+          toc = Path("Snippets.toc").read_text(encoding="utf-8-sig")
+          scripts = {line.strip() for line in toc.splitlines() if line.strip().endswith(".lua")}
+          if not scripts or any(not re.fullmatch(r"[A-Za-z0-9_]+\.lua", n) for n in scripts):
+              raise SystemExit("Unexpected Snippets load list.")
+          expected = scripts | {"Snippets.toc", "Bindings.xml"}
+          folder = Path(".release/Snippets")
+          if {p.name for p in folder.iterdir()} != expected:
+              raise SystemExit("The staged package must contain exactly the player files.")
+          for name in sorted(expected):
+              file = folder / name
+              if file.is_symlink() or not file.is_file() or file.read_bytes() != Path(name).read_bytes():
+                  raise SystemExit(f"Unexpected staged file or content for {name}.")
+
+      # Reuse the verified player directory. Only this step receives the upload key.
+      - name: Publish to CurseForge and GitHub Releases
+        uses: BigWigsMods/packager@01e8631a69c69d7654c788d152630d5fed9e3812 # v2.7.0
+        with:
+          args: -c -o -e -l -u -n "{package-name}-{project-version}"
+          pandoc: 'false'
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_KEY }}
+          GH_API_TOKEN: ${{ github.token }}
+
+      - name: Keep the player ZIP
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: .release/Snippets-${{ github.ref_name }}.zip
+          archive: false
+          include-hidden-files: true
+          if-no-files-found: error
