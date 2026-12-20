@@ -209,7 +209,7 @@ function G.ReturnToDesign(hit,message)
     local g=S.gallery
     if not g or g.work then return end
     if G.AfterPreview(G.ReturnToDesign,hit,message) then return end
-    S.session.browseBack,S.session.browseDraft=g.back,S.session.draft
+    S.session.browseBack=g.back
     G.Leave()
     S.WaitForHit()
     if hit then S.Design.Select(hit) end
@@ -353,8 +353,8 @@ function G.Open(tab, saved)
     local g = { target = t, dest = d, tab = "hud", sourceLook = true,
         saved = saved or #G.imports == 0 and #G.List(d, true) > 0 or false,
         query = "", rows = {}, marked = {}, selection = {}, page = 1, pages = 1 }
-    if tab=="gallery" and S.session.browseDraft==S.session.draft then g.back=S.session.browseBack end
-    S.session.browseBack,S.session.browseDraft=nil,nil
+    if tab=="gallery" then g.back=S.session.browseBack end
+    S.session.browseBack=nil
     if focus then g.returnHit={target=t,part=part} end
     S.gallery, S.view, S.sub, S.picking, S.dirty = g, nil, nil, false, nil
     for _, item in ipairs(w.items) do S.UI.cancelNumber(item.number) end
@@ -420,7 +420,7 @@ end
 function G.FromBrowser(t,d,item,tab,sourceLook)
     local g=S.gallery
     g.target,g.dest=t,d
-    S.session.browseBack,S.session.browseDraft=g.back,S.session.draft
+    S.session.browseBack=g.back
     if tab=="draft" then return G.Edit() end
     S.session.themes[d.id]=sourceLook
     G.Leave()

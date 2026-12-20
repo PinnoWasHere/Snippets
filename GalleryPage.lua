@@ -74,6 +74,7 @@ local function card(p,index)
     b.pick.plus=icon(b.pick,"ui-plus",4,4,14,api.Colors().VALUE)
     b.pick.tick=icon(b.pick,"ui-check",3,3,16,{api.Accent()})
     b.kept=icon(b,"ui-star",7,7,15,{1,.8,.37})
+    b.locked=icon(b,"ui-lock",26,7,15,api.Colors().WARN)
     b:Hide()
     return b
 end
@@ -129,8 +130,9 @@ local function inspector(p)
 end
 
 local function filterBar(a)
-    a.draft=label(a,215,9,239,29,"small","LEFT",api.Colors().LABEL)
-    local tabNames={{"draft","My draft",91},{"imports","Imported",99},{"kept","Collection",104}}
+    a.draft=button(a,215,10,233,28,"",B.Drafts,"Switch drafts",
+        "Picks, Collection and imports stay the same in every draft.")
+    local tabNames={{"draft","Current HUD",104},{"imports","Imported",99},{"kept","Collection",104}}
     a.tabs={}
     local x=20
     for _,entry in ipairs(tabNames) do
@@ -226,6 +228,33 @@ function B.Mount(w)
         elseif s.count>0 then B.Keep(false)
         else B.Select((s.page-1)*s.perPage+1) end
     end)
+    local ask=CreateFrame("Frame",nil,a)
+    ask:SetAllPoints()
+    ask:SetFrameLevel(a:GetFrameLevel()+30)
+    ask:EnableMouse(true)
+    ask:EnableMouseWheel(true)
+    ask:SetScript("OnMouseWheel",function() end)
+    U.box(ask,"BACKGROUND",0,0,0,.55):SetAllPoints()
+    local card=panel(ask,(W-400)/2,170,400,210)
+    api.Skin(card,{bgAlpha=.98})
+    card.title=label(card,20,16,360,27,"head")
+    card.hint=label(card,20,45,360,44,"body","LEFT",api.Colors().LABEL)
+    card.hint:SetWordWrap(true)
+    local box=U.place(CreateFrame("EditBox",nil,card),20,96,360,34)
+    box:SetFontObject("GameFontHighlight")
+    box:SetAutoFocus(false)
+    box:SetTextInsets(9,9,0,0)
+    box:SetMaxLetters(S.Library.limit)
+    U.box(box,"BACKGROUND",1,1,1,.085):SetAllPoints()
+    box:SetScript("OnEnterPressed",function() B.Confirm() end)
+    box:SetScript("OnEscapePressed",function() B.CancelAsk() end)
+    box:SetScript("OnHide",function(self) self:ClearFocus() end)
+    card.error=label(card,20,134,360,20,"small","LEFT",api.Colors().WARN)
+    card.cancel=button(card,184,160,90,32,"Cancel",function() B.CancelAsk() end)
+    card.ok=makeMain(card,280,160,100,32,"",function() B.Confirm() end)
+    ask.card,ask.input=card,box
+    ask:Hide()
+    a.ask=ask
     a.tryPicked=button(a,538,573,142,34,"Try picked",function() B.Picks(true) end,
         "Try these looks together on your HUD","You can keep copies separately or use the mix in your draft.")
 end
@@ -252,11 +281,11 @@ local function empty(a,s)
     elseif s.tab=="kept" and s.storageIssue then
         e.head:SetText("Collection unavailable")
         e.desc:SetText(s.storageIssue)
-        textButton(e.action,#G.imports>0 and "Browse imports" or "Browse my draft")
+        textButton(e.action,#G.imports>0 and "Browse imports" or "Browse current HUD")
     elseif s.tab=="kept" then
         e.head:SetText("Your Collection is empty")
         e.desc:SetText("Pick the looks you like, then keep them for every character.")
-        textButton(e.action,#G.imports>0 and "Browse imports" or "Browse my draft")
+        textButton(e.action,#G.imports>0 and "Browse imports" or "Browse current HUD")
     else
         e.head:SetText(s.warning and "Preview unavailable" or "Open a Daylight profile")
         e.desc:SetText(s.warning and s.note or "Choose Copy profile on daylightui.com/profiles, then paste the code here.")
@@ -282,12 +311,17 @@ local function updateCard(b,s,index,small)
     if b.visual~=id then
         b.visual=id
         U.fit(b.title,s.same and item.name or item.label,small and 178 or 186)
-        U.fit(b.sub,caption(s,item),small and 178 or 186)
+        b.caption=caption(s,item)
         b.tip=item.label
         b.detail=item.name
-        b.note=not small and "Click to inspect this look." or nil
         b.painted=T.Paint(b.preview,item,true,.72)
     end
+    local using=B.InDraft(s,item)
+    U.fit(b.sub,using and "In your draft" or b.caption,small and 178 or 186)
+    U.ink(b.sub,using and {api.Accent()} or api.Colors().LABEL)
+    local locked=G.Locked(item)
+    b.note=locked and (s.tab=="draft" and "Locked in this draft." or "Locked in this draft. Try picked skips it.")
+        or not small and "Click to inspect this look." or nil
     ink(b.title,on)
     if small then
         selectButton(b,on)
@@ -297,6 +331,7 @@ local function updateCard(b,s,index,small)
         mark(b,on,saved)
         b.pick:Show()
         b.kept:SetShown(not not saved)
+        b.locked:SetShown(not not locked)
         b.pick.tip=on and "Unpick this look" or "Pick to try or keep"
         b.pick.plus:SetShown(not on)
         b.pick.tick:SetShown(not not on)
@@ -377,16 +412,37 @@ local function inspect(a,s,offset)
     a.primary:SetEnabled(s.tab=="draft" or not (S.session.conflict or lock))
 end
 
+local asks={
+    new={"New draft","Start from your saved Daylight profile. Your current draft stays in the list.","Create"},
+    duplicate={"Duplicate draft","Keep both versions and continue editing the copy.","Duplicate"},
+    rename={"Rename draft","Only this draft's name changes.","Rename"},
+    delete={"Delete draft?","This removes the draft and all its edits. Your saved profile stays unchanged.","Delete draft"},
+}
+local function drawAsk(a,s)
+    local ask,info=a.ask,asks[s.ask]
+    ask:SetShown(info~=nil)
+    if not info then return end
+    local c=ask.card
+    c.title:SetText(info[1].."   /   "..S.session.draft.name)
+    c.hint:SetText(info[2])
+    c.ok.text:SetText(info[3])
+    ask.input:SetShown(s.ask~="delete")
+    c.error:SetText(s.askError or "")
+end
+
 function B.Draw()
     local s,a=state(),S.window.browser
     if not s then return end
     local busy=s.job~=nil
+    drawAsk(a,s)
     local tray=G.Tray()
     s.checked,s.count=tray.checked,#tray.items
     a.tray.label:SetText("Picked  "..s.count)
     a.tray:SetEnabled(not busy and s.count>0)
     selectButton(a.tray,s.count>0)
-    U.fit(a.draft,S.session.draft.name,239)
+    U.fit(a.draft.label,"Draft  /  "..S.session.draft.name.."   v",221)
+    a.draft:SetEnabled(not busy and not S.session.badBook)
+    a.draft.tip="Switch, add or rename drafts"
     for id,tab in pairs(a.tabs) do tab.Pick(s.tab==id) tab:SetEnabled(not busy) end
     for id,b in pairs(a.cats) do
         local on=s.group==id
@@ -448,6 +504,8 @@ function B.Draw()
     local picked=s.count.." picked"..(hidden>0 and ("  ("..hidden.." filtered out)") or "")
     a.status:SetText(s.note or s.storageIssue and "Collection unavailable" or (s.count>0 and picked or count))
     U.ink(a.status,(s.warning or s.storageIssue) and api.Colors().WARN or api.Colors().VALUE)
-    a.detail:SetText(detail and (G.Locked(s.items[s.selected]) and "Locked in your draft." or "Sample only. Positions stay yours.")
+    local chosen=detail and s.items[s.selected]
+    a.detail:SetText(detail and (G.Locked(chosen) and "Locked in your draft."
+        or B.InDraft(s,chosen) and "Already in your draft." or "Sample only. Positions stay yours.")
         or picking and "Click Picked to review or clear." or "Click to inspect. Use + to pick several.")
 end

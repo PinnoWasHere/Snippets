@@ -299,36 +299,30 @@ function G.ChooseVersion(item)
     tray.revision=tray.revision+1
 end
 
--- The active draft can still have an older pointer in history after a
--- Clear. Visit its live tray once and only read history for other drafts.
+-- Every draft shares one tray. While paused, it waits in the session's
+-- gallery history.
 local function eachTray(fn)
-    local session=S.session or S.suspended
-    if not session then return end
-    if session.tray then fn(session.tray,true) end
-    for id,h in pairs(session.history) do
-        if h.tray and (not session.draft or id~=session.draft.id) then fn(h.tray,false) end
-    end
+    local tray
+    if S.session then tray=S.session.tray
+    elseif S.suspended and S.suspended.history.gallery then tray=S.suspended.history.gallery.tray end
+    if tray then fn(tray) end
 end
 
 function G.Dropping(doc)
-    local count,other=0,0
+    local count=0
     local kept={}
     for _,it in ipairs(G.AllKept()) do kept[G.Key(it)]=true end
-    eachTray(function(tray,current)
+    eachTray(function(tray)
         for _,item in ipairs(tray.items) do
-            if item.source==doc.id and not kept[G.Key(item)] then
-                count=count+1
-                if not current then other=other+1 end
-            end
+            if item.source==doc.id and not kept[G.Key(item)] then count=count+1 end
         end
     end)
     if count==0 then return 0 end
-    local warning="Close again to release "..count..(count==1 and " unkept pick" or " unkept picks")
-    return count,warning..(other>0 and " across drafts." or ".")
+    return count,"Close again to release "..count..(count==1 and " unkept pick." or " unkept picks.")
 end
 
 -- A kept copy can stand in for a closed import and vice versa. Discard
--- picks which no longer exist, including those in temporarily closed drafts.
+-- picks which no longer exist.
 function G.PrunePicks()
     local available={}
     for _,doc in ipairs(G.imports) do

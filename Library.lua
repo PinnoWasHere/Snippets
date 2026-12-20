@@ -98,17 +98,20 @@ end
 
 -- Redo and the last saved reversal belong to a single draft. Neither is
 -- serialized. They survive a round trip through another draft or the picker.
+-- Picks, look themes and bookmarks belong to the gallery, so every draft
+-- shares them.
 function L.stash(session)
-    session.history[session.draft.id] = { redo = S.redo, lastSave = S.lastSave,
-        tray = session.tray, bookmarks = session.bookmarks, themes = session.themes }
+    session.history[session.draft.id] = { redo = S.redo, lastSave = S.lastSave }
+    session.history.gallery = { tray = session.tray, bookmarks = session.bookmarks, themes = session.themes }
 end
 
 function L.select(session, slot, valid)
-    local history = session.history[slot.id]
+    local history, shared = session.history[slot.id], session.history.gallery
     session.book.active, session.draft = slot.id, slot
-    session.tray = history and history.tray
-    session.bookmarks = history and history.bookmarks or {}
-    session.themes = history and history.themes or {}
+    if shared then
+        session.tray, session.bookmarks, session.themes = shared.tray, shared.bookmarks, shared.themes
+    end
+    session.bookmarks, session.themes = session.bookmarks or {}, session.themes or {}
     S.lastSave, S.redo = history and history.lastSave, history and history.redo or {}
     session.conflict, session.reason, session.invalid = nil, nil, nil
     if not valid(slot.edits) or (slot.locks ~= nil and not S.ValidLocks(slot.locks)) then

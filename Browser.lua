@@ -117,7 +117,8 @@ function B.Hide(remember)
     if remember then
         -- Keep only stable navigation state. No source tables or pasted text
         -- are kept alive by the hidden page.
-        s.draft,s.items,s.all,s.doc,s.saved,s.context=nil,nil,nil,nil,nil,nil
+        s.draft,s.items,s.all,s.doc,s.saved,s.context,s.snaps=nil,nil,nil,nil,nil,nil,nil
+        s.ask,s.askError=nil,nil
         g.back=s
     end
     g.browser=nil
@@ -187,7 +188,7 @@ function B.Sources()
         ids[#ids+1]=doc.id
         labels[doc.id]=i.."   "..doc.name
     end
-    api.Menu(S.window.browser.source,ids,labels,s.source or "all",function(id)
+    S.UI.menu(S.window.browser.source,ids,labels,s.source or "all",function(id)
         if s==current() then B.Source(id~="all" and id or nil) end
     end,220)
 end
@@ -340,6 +341,118 @@ function B.Keep(single)
     showNote(s,n>0 and ("Kept "..n.." in Collection.") or "Already kept.")
 end
 
+local function steps(n)
+    return n==0 and "Empty" or n==1 and "1 step" or n.." steps"
+end
+B.Steps=steps
+
+-- Every draft action keeps the page, its picks and Collection. Only the
+-- draft underneath changes, so My draft reloads and old reports are dropped.
+function B.DraftDo(action,value)
+    local s,g=current(),S.gallery
+    if not s or s.job or not g or g.work then return end
+    if action~="rename" and G.AfterPreview(B.DraftDo,action,value) then return end
+    local session=S.session
+    local before=session.draft
+    local ok,why=S.DraftAction(action,value)
+    if s~=current() then return end
+    if not ok then
+        if s.ask then s.askError=why or "Cannot change drafts here." return B.Draw() end
+        return showNote(s,why or "Cannot change drafts here.",true)
+    end
+    s.ask,s.askError=nil,nil
+    clear(s)
+    if action=="rename" then return showNote(s,"Renamed to "..session.draft.name..".") end
+    g.report,g.mix,g.mixHUD,g.message,g.warning=nil,nil,nil,nil,nil
+    s.draft,s.context,s.snaps=nil,nil,nil
+    if session.conflict then s.note,s.warning=session.conflict,true
+    elseif action=="delete" then s.note="Deleted "..before.name..". Now editing "..session.draft.name.."."
+    else s.note="Now editing "..session.draft.name.."." end
+    load(s)
+end
+function B.SwitchDraft(id)
+    if id=="new" then return B.DraftDo("new",S.Library.suggest(S.session,"new")) end
+    return B.DraftDo("switch",id)
+end
+
+-- New, Duplicate, Rename and Delete ask first, like the Drafts menu.
+function B.Ask(action)
+    local s=current()
+    local session=S.session
+    if not s or s.job or not session or session.badBook then return end
+    if action=="duplicate" and session.invalid then return showNote(s,"Cannot copy this draft.",true) end
+    clear(s)
+    s.ask,s.askError,s.askID=action,nil,session.draft.id
+    B.Draw()
+    local box=S.window.browser.ask.input
+    if action~="delete" then
+        box:SetText(S.Library.suggest(session,action))
+        box:SetFocus()
+        box:HighlightText()
+    end
+end
+function B.Confirm()
+    local s=current()
+    if not s or not s.ask then return end
+    if S.session.draft.id~=s.askID then return B.CancelAsk() end
+    local action=s.ask
+    B.DraftDo(action,action=="delete" and s.askID or S.window.browser.ask.input:GetText())
+end
+function B.CancelAsk()
+    local s=current()
+    if not s or not s.ask then return end
+    s.ask,s.askError=nil,nil
+    S.window.browser.ask.input:ClearFocus()
+    B.Draw()
+end
+
+function B.Drafts()
+    local s=current()
+    local session=S.session
+    if not s or s.job or s.ask or not session or session.badBook then return end
+    local ids,labels={},{}
+    for _,d in ipairs(session.book.drafts) do
+        local n=d==session.draft and #S.undo or type(d.edits)=="table" and #d.edits or 0
+        ids[#ids+1]=d.id
+        labels[d.id]=d.name.."   /   "..steps(n)
+    end
+    local name=session.draft.name
+    for _,entry in ipairs({{"new","+  New draft"},{"duplicate","+  Duplicate "..name},
+        {"rename","Rename "..name},{"delete","Delete "..name}}) do
+        if entry[1]~="duplicate" or not session.invalid then
+            ids[#ids+1]=entry[1]
+            labels[entry[1]]=entry[2]
+        end
+    end
+    S.UI.menu(S.window.browser.draft,ids,labels,session.draft.id,function(id)
+        if s~=current() or id==session.draft.id then return end
+        if type(id)=="string" then B.Ask(id) else B.DraftDo("switch",id) end
+    end,260)
+end
+
+-- A look is in the draft when every value it carries matches the draft.
+-- Read one component at a time, and only until the draft changes.
+function B.InDraft(s,item)
+    if s.tab=="draft" then return false end
+    s.snaps=s.snaps or {}
+    local owner=item.family.."/"..item.key
+    local doc=s.draft
+    if not doc then
+        -- A refused read (a trial, a paused draft) is retried on the next draw.
+        doc=s.snaps[owner]
+        if doc==nil then
+            doc=G.Snapshot(S.DraftTarget(item))
+            s.snaps[owner]=doc
+        end
+    end
+    local piece=doc and doc.index[item.id]
+    if not piece then return false end
+    for path,value in pairs(item.values) do
+        if not S.Equal(piece.values[path],value) then return false end
+    end
+    return next(item.values)~=nil
+end
+
 function B.Import()
     B.Hide(true)
     S.window.gallery:Show()
@@ -372,14 +485,14 @@ function B.History(redo)
     local s=current()
     if not s or s.job then return end
     local ok,reason=S.Rewind(redo)
-    s.draft,s.context=nil,nil
+    s.draft,s.context,s.snaps=nil,nil,nil
     s.note,s.warning=reason,not ok
     load(s)
 end
 function B.Changed()
     local s=current()
     S.dirty=nil
-    s.draft,s.context=nil,nil
+    s.draft,s.context,s.snaps=nil,nil,nil
     if s.job and not s.job.mine then return end
     stop(s)
     clear(s)

@@ -10,6 +10,22 @@ local function ink(font, color)
 end
 U.ink = ink
 
+-- Daylight's dropdown shares our strata at a lower level, so our window would
+-- cover it. Lift the open menu above the owner. Internal: Widgets.MenuRow.
+function U.menu(owner, ...)
+    api.Menu(owner, ...)
+    local widgets = _G.DaylightUI and _G.DaylightUI.Widgets
+    local row = widgets and type(widgets.MenuRow) == "function" and widgets.MenuRow(1)
+    if type(row) ~= "table" or not row.GetParent then return end
+    local catcher, menu = row, nil
+    while catcher:GetParent() and catcher:GetParent() ~= UIParent do
+        menu, catcher = catcher, catcher:GetParent()
+    end
+    local top = owner:GetFrameLevel() + 40
+    if catcher:GetFrameLevel() < top then catcher:SetFrameLevel(top) end
+    if menu and menu:GetFrameLevel() < top + 5 then menu:SetFrameLevel(top + 5) end
+end
+
 -- Single-line labels sit next to live controls. Keep the full value in the
 -- tooltip, and shorten on character boundaries when the active font is wide.
 function U.fit(label,text,width)
