@@ -81,7 +81,7 @@ function L.name(book, name, except)
 end
 
 function L.suggest(session, action)
-    if action == "rename" then return session.draft.name end
+    if action == "rename" or action == "profile" then return session.draft.name end
     local base = session.draft.name .. " copy"
     if action == "duplicate" and L.name(session.book, base) then return base end
     local id = session.book.nextID

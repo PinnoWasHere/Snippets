@@ -306,6 +306,8 @@ function G.Tab(tab)
     elseif tab == "import" then
         stop(g)
         g.tab, g.menu, g.piece = tab, nil, nil
+        local panel = S.window.gallery
+        if panel.restoreSpot and not panel.hasSpot() then panel.restoreSpot() end
         clearFilter(g)
         G.Render()
         S.window.gallery.code:SetFocus()

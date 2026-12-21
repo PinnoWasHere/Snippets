@@ -240,12 +240,20 @@ local function extract(job, t, rows)
             local mapping = S.RawValues(r, r.value, r.definition)
             if mapping then
                 local explicit = host.DB.GetPath(raw, r.path)
+
                 local value = G.Value(mod, r, mapping)
                 local invalid = not S.ValidValue(r, value, r.definition)
                 if explicit ~= nil and type(explicit) ~= type(host.DB.GetPath(mod, r.path)) then invalid = true end
                 local localSet
                 if not invalid then localSet = resolve(t, r.path, value, job.read) end
-                if value ~= nil or explicit ~= nil then
+                if job.only then
+                    -- A code fills each listed component completely.
+                    local function listed(slot) return slot and defs[slot] and job.parts[defs[slot].id] end
+                    if value ~= nil then
+                        if listed(primary) then add(t, doc, defs[primary], r, value, explicit ~= nil, localSet, invalid) end
+                        if listed(child) then add(t, doc, defs[child], r, value, explicit ~= nil, localSet, invalid) end
+                    end
+                elseif value ~= nil or explicit ~= nil then
                     add(t, doc, defs[primary], r, value, explicit ~= nil, localSet, invalid)
                     if child then add(t, doc, defs[child], r, value, explicit ~= nil, localSet, invalid) end
                 end
@@ -309,7 +317,11 @@ local function complete(job)
         if a.custom ~= b.custom then return not not a.custom end
         return G.Order(a,b)
     end)
-    if #doc.pieces == 0 then return nil, "No compatible component looks in this profile." end
+    if #doc.pieces == 0 then
+        return nil, job.only and "None of this code's looks match your enabled Daylight HUD modules."
+            or "No compatible component looks in this profile."
+    end
+    for _, item in ipairs(doc.pieces) do item.by, item.remix = doc.by, doc.remix end
     if not job.mine then table.insert(G.imports, 1, doc) end
     return doc
 end
@@ -375,18 +387,222 @@ local function intact(t, defaults)
     return true
 end
 
+local function freeLabel(id, label, fallback)
+    if label ~= nil and not label:match("^%s*$") then return nameOf(label) end
+    local taken = {}
+    for _, doc in ipairs(G.imports) do taken[doc.name] = true end
+    local db = book()
+    for _, item in ipairs(db and db.items or {}) do
+        if itemOK(item) then
+            if item.source == id then return item.name end
+            taken[item.name] = true
+        end
+    end
+    fallback = fallback and nameOf(fallback)
+    if fallback and not taken[fallback] then return fallback end
+    local n = #G.imports + 1
+    while taken["Import " .. n] do n = n + 1 end
+    return "Import " .. n
+end
+
+-- Meter windows travel by slot, never by the sender's own window ids. The
+-- panel's windows keep their names; a player's windows number by kind.
+local function meterSlots()
+    local byId, byToken, counts = {}, {}, {}
+    for _, e in ipairs(api.MeterWindows and api.MeterWindows() or {}) do
+        local token = e.id
+        if token ~= "main" and token ~= "threat" then
+            counts[e.kind] = (counts[e.kind] or 0) + 1
+            token = e.kind .. "#" .. counts[e.kind]
+        end
+        if type(e.path) == "string" then
+            byId[e.id] = { token = token, prefix = e.path .. "." }
+            byToken[token] = { id = e.id, prefix = e.path .. "." }
+        end
+    end
+    return byId, byToken
+end
+
+-- The baseline is what a paste starts from: an empty profile built the way
+-- the paste builds one. Daylight's upgrades can read a missing setting
+-- differently from API.GetDefault, so the built profile is the reference.
+-- A player's own meter windows aren't in it; those use API.GetDefault.
+local function baseline()
+    local empty = { v = host.Profiles.VERSION, modules = {} }
+    for _, scope in ipairs(S.hudScopes) do empty.modules[scope] = {} end
+    return buildProfile(empty)
+end
+
+local function isDefault(base, scope, path, value)
+    local default = fromProfile(base, scope, path)
+    if default == nil and api.GetDefault then default = api.GetDefault(scope, path) end
+    return default ~= nil and S.Equal(default, value)
+end
+
+-- A code lists each look's component, then only the settings whose stored
+-- value differs from Daylight's built-in default. The recipient's paste
+-- fills the rest of each listed component from the same defaults.
+function G.ShareRecords(items)
+    local records, seen, cache = {}, {}, {}
+    local slots, base = meterSlots(), baseline()
+    for _, item in ipairs(items) do
+        local t = S.DraftTarget(item)
+        local window = "-"
+        if t and t.family == "meter" then
+            local slot = slots[t.key]
+            if slot then window = slot.token else t = nil end
+        end
+        if t then
+            local part = item.family .. "/" .. (window ~= "-" and window or item.key) .. "/" .. item.slot
+            -- One version per component. A second version of the same part is
+            -- left out whole, never blended into the first.
+            if seen["@\t" .. part] then t = nil else
+                seen["@\t" .. part] = true
+                records[#records + 1] = { scope = "@", path = part, type = "part", value = true }
+            end
+        end
+        if t then
+            local rows = {}
+            for _, r in ipairs(G.Candidates(G.ForTarget(cache, t), t)) do rows[r.path] = r end
+            for path, value in pairs(item.values) do
+                local r = rows[path]
+                local raw = r and S.RawValues(r, value, r.definition)
+                local changed = false
+                for _, pair in ipairs(raw or {}) do
+                    if not isDefault(base, r.scope, pair[1], pair[2]) then changed = true end
+                end
+                if changed then
+                    local w, p = "-", path
+                    if r.scope == "InfoPanel" then
+                        for _, slot in pairs(slots) do
+                            if path:sub(1, #slot.prefix) == slot.prefix then w, p = slot.token, path:sub(#slot.prefix + 1) end
+                        end
+                    end
+                    local key = r.scope .. "\t" .. w .. "\t" .. p
+                    if not seen[key] then
+                        seen[key] = true
+                        records[#records + 1] = { scope = r.scope, window = w, path = p, type = r.type, value = value }
+                    end
+                end
+            end
+        end
+    end
+    -- Number only the windows this code uses, densely per kind.
+    local used = {}
+    local function note(token)
+        local kind, n = token:match("^(%a+)#(%d+)$")
+        if kind then used[kind] = used[kind] or {} used[kind][tonumber(n)] = true end
+    end
+    for _, r in ipairs(records) do
+        if r.scope == "@" then note(r.path:match("^meter/([^/]+)/") or "") else note(r.window or "-") end
+    end
+    local remap = {}
+    for kind, set in pairs(used) do
+        local list = {}
+        for n in pairs(set) do list[#list + 1] = n end
+        table.sort(list)
+        for i, n in ipairs(list) do remap[kind .. "#" .. n] = kind .. "#" .. i end
+    end
+    for _, r in ipairs(records) do
+        if r.scope == "@" then
+            local token = r.path:match("^meter/([^/]+)/")
+            if token and remap[token] then r.path = r.path:gsub("^meter/[^/]+/", "meter/" .. remap[token] .. "/") end
+        elseif remap[r.window] then r.window = remap[r.window] end
+    end
+    return records
+end
+
+-- head = { title, by, remix }. Returns the code and its length.
+function G.ShareCode(items, head)
+    local records = G.ShareRecords(items)
+    local h = { api = api.major .. "." .. api.minor, title = head and head.title, by = head and head.by,
+        remix = head and head.remix }
+    return S.Codes.Encode(h, records)
+end
+
+-- A Snippet code becomes a small profile holding only its own settings, so
+-- it reads through the same owner checks as a pasted Daylight profile.
+local function loadSnippet(code, label)
+    local P = host.Profiles
+    if not (P and P.Build and host.DB.SetPath and host.DB.GetPath) then
+        return nil, "This Daylight version cannot read Snippet codes here."
+    end
+    local head, records = S.Codes.Decode(code)
+    if not head then return nil, records end
+    local id = fingerprint((code:gsub("%s+", "")))
+    for _, doc in ipairs(G.imports) do
+        if doc.id == id then return {done=true,doc=doc} end
+    end
+    label = freeLabel(id, label, head.title ~= "" and head.title or nil)
+    if not label then return nil, "Use a name up to 32 characters without chat codes." end
+    local enabled = {}
+    for _, scope in ipairs(S.hudScopes) do enabled[scope] = api.IsModuleEnabled(scope) end
+    -- Codes carry values as the controls show them. Turn each one back into
+    -- the settings Daylight stores, through the same rows a draft edit uses.
+    -- Meter slots bind to the recipient's own windows of the same kind.
+    local _, windows = meterSlots()
+    local shared, skipped, cache, parts = { v = P.VERSION, modules = {} }, 0, {}, {}
+    for _, r in ipairs(records) do
+        if r.scope == "@" then
+            local family, key, slot = r.path:match("^(%a+)/([^/]*)/(%a+)$")
+            if family == "meter" then
+                local w = windows[key]
+                key = w and w.id
+            end
+            if key then parts[family .. "/" .. key .. "/" .. slot] = true else skipped = skipped + 1 end
+        else
+            local path, meter = r.path, nil
+            if r.window ~= "-" then
+                local w = windows[r.window]
+                if w then path, meter = w.prefix .. r.path, w.id end
+            end
+            local row = (r.window == "-" or meter) and r.value ~= S.Codes.UNKNOWN
+                and (r.scope == "general" or enabled[r.scope])
+                and G.Rows(cache, { scope = r.scope, meter = meter }).map[path]
+            local raw = row and row.type == r.type and S.ValidValue(row, r.value, row.definition)
+                and S.RawValues(row, r.value, row.definition)
+            if not raw then
+                -- Missing meter windows, newer row types and unknown settings stay out.
+                skipped = skipped + 1
+            else
+                local key = r.scope == "general" and "general" or r.scope
+                local into = r.scope == "general" and shared or shared.modules
+                into[key] = into[key] or {}
+                for _, pair in ipairs(raw) do host.DB.SetPath(into[key], pair[1], pair[2]) end
+            end
+        end
+    end
+    -- A code may hold only default looks, so every listed module is read.
+    for id in pairs(parts) do
+        local t = S.DraftTarget({ family = id:match("^(%a+)/"), key = id:match("^%a+/([^/]*)/") })
+        if t and enabled[t.scope] then shared.modules[t.scope] = shared.modules[t.scope] or {} end
+    end
+    if not next(shared.modules) then
+        return nil, "None of this code's looks match your enabled Daylight HUD modules."
+    end
+    local full = buildProfile(shared)
+    if not shared.general then full.general = nil end
+    local job = prepare(id, label, shared, full)
+    job.only, job.parts, job.skipped = true, parts, skipped
+    job.doc.by, job.doc.remix, job.doc.code = head.by, head.remix, true
+    return job
+end
+
 local function loadSource(code, label)
+    local kind = S.Codes and S.Codes.Kind(code)
+    if kind == "snippet" then return loadSnippet(code, label) end
+    if kind == "newer" then return nil, "This code needs a newer version of Snippets." end
     local P = host.Profiles
     if not (P and P.Decode and P.Build and host.DB.GetPath and P.PREFIX == "!DUI1_") then
         return nil, "This Daylight version cannot read profile codes here."
     end
-    if type(code) ~= "string" or #code == 0 then return nil, "Paste a Daylight profile code first." end
+    if type(code) ~= "string" or #code == 0 then return nil, "Paste a Snippet code or a Daylight profile code first." end
     if #code > (P.MAX_TEXT or 200000) * 2 then return nil, "Profile code is too long." end
     code = code:gsub("%s+", "")
     if code:lower():find("daylightui.com/",1,true) or code:match("^https?://") then
         return nil, "That is a link. Use Copy profile on daylightui.com/profiles."
     end
-    if code:sub(1, #P.PREFIX) ~= P.PREFIX then return nil, "Use Copy profile and paste the full !DUI1_ code." end
+    if code:sub(1, #P.PREFIX) ~= P.PREFIX then return nil, "Paste a Snippet code, or use Copy profile and paste the full !DUI1_ code." end
     if #code > (P.MAX_TEXT or 200000) then return nil, "Profile code is too long." end
     local id = fingerprint(code)
     for _, doc in ipairs(G.imports) do

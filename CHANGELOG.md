@@ -1,9 +1,9 @@
-## Snippets 0.9.3
+## Snippets 0.10.0
 
-- Switch drafts right from the Snippet Gallery. The header lists every draft with its number of steps.
-- Start a new draft, duplicate, rename or delete the current one without leaving the gallery.
-- Drafts are blank canvases over one shared gallery. Your picks, Source look or My theme choices and Collection stay the same in every draft.
-- Cards say **In your draft** when a look already matches your draft, and show a lock on components your draft has locked.
-- The **My draft** tab is now **Current HUD**, since it shows the looks your HUD wears right now.
-- Fixed dropdown menus in the gallery drawing underneath its tabs and buttons.
+- Share any look as a Snippet code. Click a look in the Snippet Gallery and choose Share, or pick several and choose Share picks. Most codes fit in one Discord message.
+- Paste a Snippet code into Import profile to see its looks in the gallery, ready to try or keep.
+- Put your name on a code with Credit me. Cards show who made a look, and sharing someone else's look with credit on marks it as a remix of theirs.
+- Save a draft as a new DaylightUI profile with Save as, from the Drafts menu or the gallery's draft button.
+- Clear picks empties your picks in one click.
+- The Snippet Gallery and the import panel open where you last left them. The import panel starts centred.
 - Your existing drafts, Collection and saved settings carry over unchanged.

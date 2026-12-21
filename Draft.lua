@@ -670,6 +670,65 @@ function S.SaveDraft()
     return run(save)
 end
 
+-- Save as new profile. Daylight lets a plugin add a profile, never replace
+-- one, so the draft goes into a fresh copy of the saved profile and the
+-- current one stays exactly as saved. The draft keeps its edits.
+-- Internals: Profiles.CheckName, Profiles.Create, DB.Root, DB.ActiveName.
+local function saveAs(_, name)
+    local P, DB = host.Profiles, host.DB
+    -- Map every edit first. A plugin can't delete a profile, so nothing may
+    -- fail once the new one exists.
+    local writes = {}
+    for _, entry in ipairs(S.DraftList()) do
+        for _, step in ipairs(entry.steps or {}) do
+            local row = api.SettingInfo(step.scope, step.path)
+            local raw = row and S.RawValues(row, step.after)
+            if not raw then return false, "Could not save " .. tostring(entry.label or step.path) .. " into a profile." end
+            for _, pair in ipairs(raw) do writes[#writes + 1] = { step.scope, pair[1], pair[2] } end
+        end
+    end
+    -- Create copies Daylight's saved profile data. A draft's held values
+    -- aren't in it, so the preview stays up while the copy is made.
+    local created, why = P.Create(name, nil, DB.ActiveName())
+    local profile = created and DB.Root().profileData[created]
+    if type(profile) == "table" then
+        profile.general, profile.modules = profile.general or {}, profile.modules or {}
+        for _, w in ipairs(writes) do
+            local into = w[1] == "general" and profile.general
+            if not into then
+                profile.modules[w[1]] = profile.modules[w[1]] or {}
+                into = profile.modules[w[1]]
+            end
+            DB.SetPath(into, w[2], w[3])
+        end
+    end
+    if not created then return false, why end
+    if type(profile) ~= "table" then return false, "Daylight did not create the profile." end
+    return true, ("Saved as %s. Choose it in DaylightUI under Profiles."):format(created)
+end
+
+function S.SaveAsProfile(name)
+    if S.session and S.session.comparison or S.gallery and S.gallery.work then
+        return false, "Finish comparing looks before saving."
+    end
+    local reason = available(S.session)
+    if reason then return false, reason end
+    local P, DB = host.Profiles, host.DB
+    if not (P and P.Create and P.CheckName and DB and DB.Root and DB.ActiveName and api.SettingInfo) then
+        return false, "This Daylight version cannot add profiles here."
+    end
+    if #S.undo == 0 then return false, "No edits to save." end
+    local checked, why = P.CheckName(name)
+    if not checked then return false, why end
+    local result, message
+    local ok, err = run(function(session)
+        result, message = saveAs(session, checked)
+        return result, message
+    end)
+    if not ok then return false, message or err end
+    return true, message
+end
+
 function S.DraftChanged(scope, path, source)
     local session = S.session
     if not session or session.busy or type(scope) ~= "string" or source == "plugin:Snippets" then return end

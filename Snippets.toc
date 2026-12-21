@@ -2,7 +2,7 @@
 ## Title: Snippets (DaylightUI Plugin)
 ## Notes: Design your HUD in game. Browse looks, preview changes and keep named drafts.
 ## Author: PinnoWasHere
-## Version: 0.9.3
+## Version: 0.10.0
 ## X-License: All Rights Reserved
 ## X-Curse-Project-ID: 1883451
 ## IconTexture: Interface\AddOns\DaylightUI\Media\ui-section-frames.png
@@ -10,7 +10,7 @@
 ## Category: DaylightUI Plugins
 ## Group: Snippets
 ## Dependencies: DaylightUI
-## SavedVariables: SnippetsCollection, SnippetsClipboard
+## SavedVariables: SnippetsCollection, SnippetsClipboard, SnippetsSettings
 ## SavedVariablesPerCharacter: SnippetsDrafts
 ## OptionalDeps: !!!Perfy, DaylightUI_UnitFrames, DaylightUI_Nameplates, DaylightUI_ActionBars, DaylightUI_Chat, DaylightUI_InfoPanel, DaylightUI_Buffs, DaylightUI_Quests, DaylightUI_Procs, DaylightUI_QoL
 
@@ -22,6 +22,7 @@ HUD.lua
 Library.lua
 Draft.lua
 LookParts.lua
+Codes.lua
 LookSources.lua
 Selection.lua
 LookPreview.lua

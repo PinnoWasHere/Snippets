@@ -26,6 +26,45 @@ function U.menu(owner, ...)
     if menu and menu:GetFrameLevel() < top + 5 then menu:SetFrameLevel(top + 5) end
 end
 
+-- Window spots persist account-wide in SnippetsSettings. A window opens
+-- where the player last dropped it; default(frame) places it otherwise.
+local function settings(create)
+    local storage = _G
+    local db = storage.SnippetsSettings
+    if type(db) ~= "table" then
+        if not create then return end
+        db = { version = 1 }
+        storage.SnippetsSettings = db
+    end
+    if type(db.spots) ~= "table" then db.spots = {} end
+    return db
+end
+U.settings = settings
+
+function U.remember(frame, key, default)
+    local function restore()
+        local db = settings(false)
+        local spot = db and db.spots[key]
+        frame:ClearAllPoints()
+        if type(spot) == "table" and type(spot[1]) == "string" and type(spot[2]) == "string"
+            and type(spot[3]) == "number" and type(spot[4]) == "number" then
+            frame:SetPoint(spot[1], UIParent, spot[2], spot[3], spot[4])
+        else
+            default(frame)
+        end
+    end
+    frame:HookScript("OnDragStop", function(self)
+        local point, _, relative, x, y = self:GetPoint(1)
+        if point then settings(true).spots[key] = { point, relative, x, y } end
+    end)
+    frame.restoreSpot = restore
+    frame.hasSpot = function()
+        local db = settings(false)
+        return db and type(db.spots[key]) == "table"
+    end
+    return restore
+end
+
 -- Single-line labels sit next to live controls. Keep the full value in the
 -- tooltip, and shorten on character boundaries when the active font is wide.
 function U.fit(label,text,width)

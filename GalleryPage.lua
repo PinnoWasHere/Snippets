@@ -96,7 +96,12 @@ local function inspector(p)
     area(right,0,0,560,402,{.39,.33,.23},.7)
     backdrop(right,1,1,558,400)
     d.title=label(right,19,12,299,27,"title")
-    d.name=label(right,20,39,294,19,"body","LEFT",api.Colors().LABEL)
+    d.name=label(right,20,39,200,19,"body","LEFT",api.Colors().LABEL)
+    d.share=button(right,228,35,90,24,"Share",function()
+        local s=state()
+        local item=s and s.selected and s.items[s.selected]
+        if item then B.Share({item},item.label) end
+    end,"Share this look as a Snippet code")
     d.grid=button(right,420,5,122,26,"Back to grid",B.Grid)
     d.similar=button(right,324,5,90,26,"Same part",B.Similar,"Compare this component across sources")
     d.pick=button(right,324,35,90,24,"Pick",function() B.Check(state().selected) end)
@@ -130,7 +135,7 @@ local function inspector(p)
 end
 
 local function filterBar(a)
-    a.draft=button(a,215,10,233,28,"",B.Drafts,"Switch drafts",
+    a.draft=button(a,215,10,145,28,"",B.Drafts,"Switch drafts",
         "Picks, Collection and imports stay the same in every draft.")
     local tabNames={{"draft","Current HUD",104},{"imports","Imported",99},{"kept","Collection",104}}
     a.tabs={}
@@ -179,15 +184,22 @@ function B.Mount(w)
     a:RegisterForDrag("LeftButton")
     a:SetScript("OnDragStart",function(self) self:StartMoving() end)
     a:SetScript("OnDragStop",function(self) self:StopMovingOrSizing() end)
+    -- After the drag handlers: SetScript would drop the spot's save hook.
+    U.remember(a,"browser",function(f) f:SetPoint("CENTER",UIParent,"CENTER",0,0) end)
     a:SetScript("OnHide",function(self) self:StopMovingOrSizing() end)
     a:SetScript("OnMouseWheel",function(_,d) B.Page(d>0 and -1 or 1) end)
     a:SetScript("OnShow",function(self)
         self:SetScale(math.min(1,(UIParent:GetWidth()-24)/W,(UIParent:GetHeight()-24)/H))
+        self.restoreSpot()
     end)
     api.Skin(a,{window=true})
     U.accentEdge(a)
     icon(a,"ui-micro-collections",20,13,23,{api.Accent()})
     label(a,51,8,160,32,"title"):SetText("Snippet Gallery")
+    a.sharePicks=button(a,365,10,86,28,"Share picks",function()
+        local items=G.Tray().items
+        B.Share(items,#items==1 and items[1].label or (#items.." looks"))
+    end,"Share your picks as one Snippet code")
     a.tray=button(a,456,10,120,28,"Picked  0",function() B.Picks(false) end,
         "Review picks","Choose versions, unpick pieces or clear the selection.")
     a.hud=button(a,584,10,104,28,"Design Mode",B.Design,"Return to your HUD")
@@ -218,6 +230,7 @@ function B.Mount(w)
     area(a,20,558,inner,1,{1,1,1},.09)
     a.status=label(a,20,567,294,20,"body")
     a.detail=label(a,20,591,296,20,"small","LEFT",api.Colors().LABEL)
+    a.clearPicks=button(a,206,573,104,34,"Clear picks",function() B.ClearPicks() end,"Unpick every look")
     a.prev=button(a,319,574,34,32,"<",function() B.Page(-1) end,"Previous page")
     a.page=label(a,355,574,108,32,"body","CENTER")
     a.next=button(a,465,574,34,32,">",function() B.Page(1) end,"Next page")
@@ -255,6 +268,54 @@ function B.Mount(w)
     ask.card,ask.input=card,box
     ask:Hide()
     a.ask=ask
+
+    local share=CreateFrame("Frame",nil,a)
+    share:SetAllPoints()
+    share:SetFrameLevel(a:GetFrameLevel()+30)
+    share:EnableMouse(true)
+    share:EnableMouseWheel(true)
+    share:SetScript("OnMouseWheel",function() end)
+    U.box(share,"BACKGROUND",0,0,0,.55):SetAllPoints()
+    local sc=panel(share,(W-520)/2,140,520,290)
+    api.Skin(sc,{bgAlpha=.98})
+    sc.head=label(sc,20,16,480,27,"head")
+    sc.head:SetText("Share as a Snippet code")
+    label(sc,20,50,80,24,"small","LEFT",api.Colors().LABEL):SetText("Name")
+    local function box(y,h)
+        local e=U.place(CreateFrame("EditBox",nil,sc),100,y,400,h)
+        e:SetFontObject("GameFontHighlight")
+        e:SetAutoFocus(false)
+        e:SetTextInsets(9,9,0,0)
+        U.box(e,"BACKGROUND",1,1,1,.085):SetAllPoints()
+        e:SetScript("OnHide",function(self) self:ClearFocus() end)
+        e:SetScript("OnEscapePressed",function() B.CloseShare() end)
+        return e
+    end
+    share.title=box(46,32)
+    share.title:SetMaxLetters(80)
+    share.title:SetScript("OnTextChanged",function(self,user) if user then B.ShareUpdate(self:GetText()) end end)
+    share.title:SetScript("OnEnterPressed",function() share.code:SetFocus() share.code:HighlightText() end)
+    sc.credit=button(sc,100,86,400,28,"",function() B.ShareCredit() end,"Put your character's name on the code",
+        "Off by default. Nothing about you is in a code unless you turn this on.")
+    label(sc,20,130,80,24,"small","LEFT",api.Colors().LABEL):SetText("Code")
+    share.code=box(126,32)
+    share.code:SetMaxLetters(0)
+    -- Read only: typing puts the code back, still selected for Ctrl+C.
+    share.code:SetScript("OnTextChanged",function(self,user)
+        local st=state()
+        if user and st and st.share and st.share.code then
+            self:SetText(st.share.code)
+            self:HighlightText()
+        end
+    end)
+    share.code:SetScript("OnEditFocusGained",function(self) self:HighlightText() end)
+    sc.hint=label(sc,100,164,400,40,"small","LEFT",api.Colors().LABEL)
+    sc.hint:SetWordWrap(true)
+    sc.close=makeMain(sc,400,240,100,32,"Done",function() B.CloseShare() end)
+    sc.select=button(sc,294,240,100,32,"Select code",function() share.code:SetFocus() share.code:HighlightText() end)
+    share.card=sc
+    share:Hide()
+    a.share=share
     a.tryPicked=button(a,538,573,142,34,"Try picked",function() B.Picks(true) end,
         "Try these looks together on your HUD","You can keep copies separately or use the mix in your draft.")
 end
@@ -292,7 +353,15 @@ local function empty(a,s)
         textButton(e.action,"Import profile")
     end
 end
+-- Creator text comes from a pasted code. It passed the code's display
+-- checks, and is only ever shown as plain text.
+local function credit(item)
+    if not item.by then return end
+    return "by "..item.by..(item.remix and ("  ·  remix of "..item.remix) or "")
+end
+B.Credit=credit
 local function caption(s,item)
+    if s.tab~="draft" and item.by then return credit(item) end
     local f=T.Facts(item,true)[1]
     local first=f and (f[1].."   "..f[2]) or ""
     if s.tab=="draft" or s.doc or s.same then return first end
@@ -316,9 +385,12 @@ local function updateCard(b,s,index,small)
         b.detail=item.name
         b.painted=T.Paint(b.preview,item,true,.72)
     end
+    -- Credit always shows. "In your draft" joins it, or stands alone in the accent.
     local using=B.InDraft(s,item)
-    U.fit(b.sub,using and "In your draft" or b.caption,small and 178 or 186)
-    U.ink(b.sub,using and {api.Accent()} or api.Colors().LABEL)
+    local who=s.tab~="draft" and credit(item)
+    local text=who and using and (who.."  ·  In your draft") or using and "In your draft" or b.caption
+    U.fit(b.sub,text,small and 178 or 186)
+    U.ink(b.sub,using and not who and {api.Accent()} or api.Colors().LABEL)
     local locked=G.Locked(item)
     b.note=locked and (s.tab=="draft" and "Locked in this draft." or "Locked in this draft. Try picked skips it.")
         or not small and "Click to inspect this look." or nil
@@ -376,7 +448,7 @@ local function inspect(a,s,offset)
     local k=B.Key(item)
     local saved=s.saved[k]
     U.fit(d.title,item.label,299)
-    U.fit(d.name,item.name,294)
+    U.fit(d.name,item.by and (item.name.."   "..credit(item)) or item.name,200)
     d.similar:SetShown(not s.same and not s.only and s.tab~="draft" and (s.tab=="kept" or #G.imports>1))
     local lock=G.Locked(item)
     d.lock.label:SetText(lock and "Unlock" or "Lock part")
@@ -417,6 +489,7 @@ local asks={
     duplicate={"Duplicate draft","Keep both versions and continue editing the copy.","Duplicate"},
     rename={"Rename draft","Only this draft's name changes.","Rename"},
     delete={"Delete draft?","This removes the draft and all its edits. Your saved profile stays unchanged.","Delete draft"},
+    profile={"Save as new profile","Writes this draft into a new Daylight profile. Your current profile stays as it is.","Save profile"},
 }
 local function drawAsk(a,s)
     local ask,info=a.ask,asks[s.ask]
@@ -430,17 +503,49 @@ local function drawAsk(a,s)
     c.error:SetText(s.askError or "")
 end
 
+local function drawShare(a,s)
+    local share,sh=a.share,s.share
+    share:SetShown(sh~=nil)
+    if not sh then return end
+    local c=share.card
+    local mine=B.Me()
+    local label=not mine and "Credit: unavailable"
+        or sh.credit and ("Credit me:  "..mine.."   (on)") or "Credit me:  off"
+    if sh.remix then label=label.."   ·   remix of "..sh.remix end
+    U.fit(c.credit.label,label,388)
+    selectButton(c.credit,sh.credit and mine~=nil)
+    c.credit:SetEnabled(mine~=nil)
+    if share.code:GetText()~=(sh.code or "") then share.code:SetText(sh.code or "") end
+    if sh.error then
+        c.hint:SetText(sh.error)
+        U.ink(c.hint,api.Colors().WARN)
+    else
+        local n=#sh.code
+        c.hint:SetText(n<=2000 and ("Press Ctrl+C to copy. "..n.." characters, fits one Discord message.")
+            or ("Press Ctrl+C to copy. "..n.." characters, longer than one Discord message, so share it as a text file."))
+        U.ink(c.hint,api.Colors().LABEL)
+    end
+end
+
 function B.Draw()
     local s,a=state(),S.window.browser
     if not s then return end
     local busy=s.job~=nil
     drawAsk(a,s)
+    drawShare(a,s)
+    a.sharePicks:SetShown(#G.Tray().items>0)
+    local clearing=not busy and #G.Tray().items>0
+    a.clearPicks:SetShown(clearing)
+    -- Leave room for Clear picks beside the pick count.
+    a.status:SetWidth(clearing and 180 or 294)
+    a.detail:SetWidth(clearing and 180 or 296)
+    a.sharePicks:SetEnabled(not busy)
     local tray=G.Tray()
     s.checked,s.count=tray.checked,#tray.items
     a.tray.label:SetText("Picked  "..s.count)
     a.tray:SetEnabled(not busy and s.count>0)
     selectButton(a.tray,s.count>0)
-    U.fit(a.draft.label,"Draft  /  "..S.session.draft.name.."   v",221)
+    U.fit(a.draft.label,"Draft  /  "..S.session.draft.name.."   v",133)
     a.draft:SetEnabled(not busy and not S.session.badBook)
     a.draft.tip="Switch, add or rename drafts"
     for id,tab in pairs(a.tabs) do tab.Pick(s.tab==id) tab:SetEnabled(not busy) end
@@ -507,5 +612,5 @@ function B.Draw()
     local chosen=detail and s.items[s.selected]
     a.detail:SetText(detail and (G.Locked(chosen) and "Locked in your draft."
         or B.InDraft(s,chosen) and "Already in your draft." or "Sample only. Positions stay yours.")
-        or picking and "Click Picked to review or clear." or "Click to inspect. Use + to pick several.")
+        or picking and "Click Picked to review versions." or "Click to inspect. Use + to pick several.")
 end

@@ -118,7 +118,7 @@ function B.Hide(remember)
         -- Keep only stable navigation state. No source tables or pasted text
         -- are kept alive by the hidden page.
         s.draft,s.items,s.all,s.doc,s.saved,s.context,s.snaps=nil,nil,nil,nil,nil,nil,nil
-        s.ask,s.askError=nil,nil
+        s.ask,s.askError,s.share=nil,nil,nil
         g.back=s
     end
     g.browser=nil
@@ -294,6 +294,14 @@ function B.SetTheme(source)
     B.Draw()
 end
 
+function B.ClearPicks()
+    local s=current()
+    if not s or s.job then return end
+    G.ClearPicks()
+    clear(s)
+    showNote(s,"Cleared picks.")
+end
+
 function B.Picks(trial)
     local s=current()
     if not s or s.job then return end
@@ -354,6 +362,17 @@ function B.DraftDo(action,value)
     if action~="rename" and G.AfterPreview(B.DraftDo,action,value) then return end
     local session=S.session
     local before=session.draft
+    if action=="profile" then
+        local ok,why=S.SaveAsProfile(value)
+        if s~=current() then return end
+        if not ok then
+            if s.ask then s.askError=why or "Could not save a profile." return B.Draw() end
+            return showNote(s,why or "Could not save a profile.",true)
+        end
+        s.ask,s.askError=nil,nil
+        clear(s)
+        return showNote(s,why)
+    end
     local ok,why=S.DraftAction(action,value)
     if s~=current() then return end
     if not ok then
@@ -418,8 +437,8 @@ function B.Drafts()
     end
     local name=session.draft.name
     for _,entry in ipairs({{"new","+  New draft"},{"duplicate","+  Duplicate "..name},
-        {"rename","Rename "..name},{"delete","Delete "..name}}) do
-        if entry[1]~="duplicate" or not session.invalid then
+        {"rename","Rename "..name},{"delete","Delete "..name},{"profile","Save "..name.." as new profile"}}) do
+        if (entry[1]~="duplicate" or not session.invalid) and (entry[1]~="profile" or #S.undo>0) then
             ids[#ids+1]=entry[1]
             labels[entry[1]]=entry[2]
         end
@@ -451,6 +470,70 @@ function B.InDraft(s,item)
         if not S.Equal(piece.values[path],value) then return false end
     end
     return next(item.values)~=nil
+end
+
+-- Sharing. The creator travels only when the player opts in. Sharing a
+-- look someone else made credits them as "remix of".
+local function me()
+    local name = _G.UnitName and _G.UnitName("player")
+    local realm = _G.GetRealmName and _G.GetRealmName()
+    if type(name) ~= "string" or name == "" then return end
+    if type(realm) == "string" and realm ~= "" then name = name .. "-" .. realm:gsub("%s", "") end
+    if S.Codes.DisplayOK(name, 64) then return name end
+end
+B.Me = me
+
+function B.Share(items, title)
+    local s = current()
+    if not s or s.job or not items or #items == 0 then return end
+    local origin, originRemix
+    for _, item in ipairs(items) do
+        if item.by and not origin then origin, originRemix = item.by, item.remix end
+    end
+    clear(s)
+    s.ask = nil
+    s.share = { records = G.ShareRecords(items), origin = origin, originRemix = originRemix,
+        credit = S.shareCredit == true, title = title or "" }
+    B.ShareUpdate()
+    local share = S.window.browser.share
+    share.title:SetText(s.share.title)
+    share.code:SetFocus()
+    share.code:HighlightText()
+end
+
+function B.ShareUpdate(title)
+    local s = current()
+    local sh = s and s.share
+    if not sh then return end
+    if title then sh.title = title end
+    local mine = sh.credit and me()
+    local by, remix = sh.origin, sh.originRemix
+    if mine then
+        if sh.origin and sh.origin ~= mine then by, remix = mine, sh.origin else by = mine end
+    end
+    sh.by, sh.remix = by, remix
+    local code, why = S.Codes.Encode({ api = api.major .. "." .. api.minor, title = sh.title, by = by, remix = remix },
+        sh.records)
+    sh.code, sh.error = code, not code and why or nil
+    B.Draw()
+end
+
+function B.ShareCredit()
+    local s = current()
+    local sh = s and s.share
+    if not sh then return end
+    sh.credit = not sh.credit
+    S.shareCredit = sh.credit
+    B.ShareUpdate()
+end
+
+function B.CloseShare()
+    local s = current()
+    if not s or not s.share then return end
+    s.share = nil
+    S.window.browser.share.title:ClearFocus()
+    S.window.browser.share.code:ClearFocus()
+    B.Draw()
 end
 
 function B.Import()

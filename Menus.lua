@@ -103,9 +103,16 @@ function S.OpenMenu(which)
 end
 
 local function apply(action, value)
-    local ok, reason = S.DraftAction(action, value)
+    local ok, reason
+    if action == "profile" then ok, reason = S.SaveAsProfile(value)
+    else ok, reason = S.DraftAction(action, value) end
     if not ok then
         S.Message(reason, true)
+        return
+    end
+    if action == "profile" then
+        S.OpenMenu("drafts")
+        S.Message(reason)
         return
     end
     if action == "rename" then S.OpenMenu("drafts") return end
@@ -133,6 +140,7 @@ local actions = {
     duplicate = { "Duplicate", "Duplicate draft", "Keep both versions and continue editing the copy.", "Duplicate" },
     rename = { "Rename", "Rename draft", "Only this draft's name changes.", "Rename" },
     delete = { "Delete", "Delete draft?", "This removes the draft and all its edits. Your saved profile stays unchanged.", "Delete draft" },
+    profile = { "Save as", "Save as new profile", "Writes this draft into a new Daylight profile. Your current profile stays as it is.", "Save profile" },
 }
 
 local function ask(action)
@@ -356,10 +364,11 @@ function M.mount(w)
         b.tip, b.detail = actions[key][2], actions[key][3]
         strip[key] = b
     end
-    action("new", 0, 60)
-    action("duplicate", 65, 96)
-    action("rename", 166, 82)
-    action("delete", 253, 81)
+    action("new", 0, 50)
+    action("duplicate", 54, 78)
+    action("rename", 136, 64)
+    action("delete", 204, 60)
+    action("profile", 268, 66)
     strip:Hide()
     makePrompt(w)
     local tools = U.place(CreateFrame("Frame", nil, panel), 14, 376, 334, 32)
@@ -439,6 +448,7 @@ function M.render(w, sub)
     w.hudTools:SetShown(not not (sub and sub.hud))
     if sub and sub.library then
         w.draftTools.duplicate:SetEnabled(not session.invalid)
+        w.draftTools.profile:SetEnabled(#S.undo > 0 and not session.invalid)
         S.Message("Select a draft. Edits are kept automatically.")
     elseif sub and sub.hud then
         samples(w.hudTools.samples)
