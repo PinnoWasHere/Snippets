@@ -189,6 +189,33 @@ local function makePrompt(w)
     p:Hide()
 end
 
+-- The More menu. Every entry clicks the tool's own button, so each tool
+-- keeps its checks and flow.
+function S.MoreMenu(anchor)
+    local w = S.window
+    if not w or not S.view or S.sub then return end
+    local tools = {
+        { "looks", "Looks for this part", w.looks },
+        { "hud", "Browse HUD", w.hud },
+        { "drafts", "Drafts", w.drafts },
+        { "redo", "Redo", w.redo },
+        { "lock", w.lock.label:GetText() .. " this part", w.lock },
+        { "eyedropper", "Eyedropper", w.eyedropper },
+        { "styles", "Styles", w.clipboard },
+        { "discard", "Discard edits", w.discard },
+    }
+    local keys, labels, buttons = {}, {}, {}
+    for _, t in ipairs(tools) do
+        if t[3] and t[3]:IsEnabled() then
+            keys[#keys + 1], labels[t[1]], buttons[t[1]] = t[1], t[2], t[3]
+        end
+    end
+    U.menu(anchor, keys, labels, nil, function(key)
+        local b = buttons[key]
+        if b and S.window == w then b:Click() end
+    end, 190)
+end
+
 local function openDrafts() S.OpenMenu("drafts") end
 local function openHUD() S.OpenMenu("hud") end
 local function openLooks()

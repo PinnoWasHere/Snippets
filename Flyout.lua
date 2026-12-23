@@ -86,6 +86,66 @@ local function parts()
     S.Render()
 end
 
+-- Parts as chips. Basic shows the parts that have essential settings;
+-- Advanced adds an All parts chip that opens the full part list.
+local function everyday(v)
+    local list, have = {}, {}
+    for _, m in ipairs(v.menu) do
+        for _, r in ipairs(v.groups[m.key]) do
+            if S.Essential(r) then list[#list + 1] = m have[m.key] = true break end
+        end
+    end
+    if not have[v.part] then table.insert(list, 1, { key = v.part, text = S.parts[v.part] }) end
+    return list
+end
+S.EverydayParts = everyday
+
+local function pickPart(key)
+    local v = S.view
+    if S.sub or not v or v.part == key then return end
+    E.Remember(v)
+    v.part = key
+    E.Locate(v)
+    S.Render()
+end
+
+local function drawChips(w, v, show)
+    local list = show and everyday(v) or {}
+    local all = w.allParts
+    local more = show and S.Mode() ~= "basic" and #v.menu > #list
+    -- All parts keeps its room; part chips fill what is left, in order.
+    local limit = 348
+    all:ClearAllPoints()
+    if more then
+        all.text:SetText("All parts  v")
+        all.FitWidth()
+        limit = limit - all:GetWidth() - 4
+    end
+    local x = 14
+    for i, chip in ipairs(w.chips) do
+        local m = list[i]
+        chip:ClearAllPoints()
+        if m then
+            chip.text:SetText(m.text)
+            chip.FitWidth()
+        end
+        if m and x + chip:GetWidth() <= limit then
+            chip:SetPoint("TOPLEFT", w.panel, "TOPLEFT", x, -57)
+            chip.key = m.key
+            chip.SetOn(m.key == v.part)
+            chip:Show()
+            x = x + chip:GetWidth() + 4
+        else
+            chip:Hide()
+        end
+    end
+    if more then
+        all:SetPoint("TOPLEFT", w.panel, "TOPLEFT", x, -57)
+        all.SetOn(false)
+    end
+    all:SetShown(more)
+end
+
 local function review(action)
     if not S.HasDraft() then return end
     local rows = {}
@@ -227,22 +287,27 @@ local function layout(w,reviewing,count)
         move(w.next,96,bottom+7)
         move(w.undo,14,bottom+46)
         move(w.redo,93,bottom+46)
-        move(w.discard,155,bottom+46)
-        move(w.save,242,bottom+46)
+        move(w.more,88,bottom+46)
+        move(w.mode,152,bottom+46)
+        move(w.discard,reviewing and 152 or 155,bottom+46)
+        move(w.save,256,bottom+46)
+        w.discard:SetWidth(reviewing and 100 or 82)
         move(w.clearDraft,14,bottom+46)
         w.status:ClearAllPoints()
         w.status:SetPoint("TOPRIGHT",w.panel,"TOPRIGHT",-15,-bottom)
     end
     w.status:SetWidth(paged and 216 or 332)
     w.status:SetJustifyH(paged and "RIGHT" or "LEFT")
-    w.hud:SetShown(not reviewing)
-    w.drafts:SetShown(not reviewing)
-    w.looks:SetShown(not reviewing)
-    w.section:SetShown(not reviewing)
+    -- Looks, HUD and Drafts live in the More menu; their buttons stay as the engine.
+    w.hud:Hide()
+    w.drafts:Hide()
+    w.looks:Hide()
     w.clearDraft:SetShown(reviewing=="save")
     if reviewing then
         w.undo:Hide()
         w.redo:Hide()
+        w.more:Hide()
+        w.mode:Hide()
         w.prev:SetShown(paged)
         w.page:SetShown(paged)
         w.next:SetShown(paged)
@@ -253,7 +318,7 @@ function S.Render()
     local w, v, sub = S.window, S.view, S.sub
     if not v then return end
     local book = sub or S
-    local list = sub and sub.options or v.groups[v.part]
+    local list = sub and sub.options or S.PartRows(v)
     local color = sub and sub.color
     local clip=sub and sub.styles
     local pages = color and 1 or max(1, math.ceil(#list / (clip and E.perPage or COUNT)))
@@ -280,11 +345,22 @@ function S.Render()
     elseif palette and palette.copy then title = "Edit a copy    /    " .. v.target.title
     else title = v.target.title end
     U.fit(w.title,title,331)
-    U.fit(w.section.label,sub and ("<   Back    /    " .. sub.title) or (S.parts[v.part] .. "    v"),326)
-    w.section.tip = sub and "Back" or "Edit another part of this frame"
+    U.fit(w.section.label,sub and ("<   Back    /    " .. sub.title) or "",326)
+    local basic = S.Mode() == "basic"
+    w.mode.label:SetText(basic and "All settings  >" or "Basic  <")
+    w.mode.tip = basic and (v.basicAll and "This part shows all its settings" or "Show every part and setting")
+        or "Show the settings most players change"
+    w.section:SetShown(sub ~= nil and not reviewing)
+    w.section.tip = "Back"
+    drawChips(w, v, not sub and not reviewing and not v.placeholder)
     w.colors:SetShown(color ~= nil)
     for _, widget in ipairs(w.footer) do widget:SetShown(not clip and not color and not ask) end
     for _, widget in ipairs(w.actions) do widget:SetShown(not clip and not color and not ask and not library and not hud and not (sub and sub.uses)) end
+    -- Redo and Discard sit in More while editing; the review keeps Discard as Cancel.
+    w.redo:Hide()
+    if not reviewing then w.discard:Hide() end
+    w.mode:SetShown(w.save:IsShown() and not reviewing)
+    w.more:SetShown(w.save:IsShown() and not reviewing)
     layout(w,reviewing,#list)
     if ask or color or clip then
         for _, item in ipairs(w.items) do item:Hide() end
@@ -295,7 +371,16 @@ function S.Render()
             item.highlight:SetShown(not sub and r~=nil and v.highlight==r.path)
             if not r then item:Hide()
             elseif sub then U.choice(item, r, r.key == sub.current, choose)
-            else U.setting(item, r, commit, openField) end
+            elseif r.heading then U.heading(item, r.label)
+            else
+                U.setting(item, r, commit, openField)
+                -- A row found through search, outside Basic. The prefix survives truncation.
+                if basic and not v.basicAll and not S.Essential(r) then
+                    U.fit(item.name, "Advanced · " .. r.label, r.palette and 142 or 176)
+                    U.ink(item.name, api.Colors().LABEL)
+                    item.note = item.note or "An Advanced setting, shown because you found it. Switch views to hide it again."
+                end
+            end
         end
         if reviewing == "discard" then
             S.Message(session.badBook and "Resets all draft data for this profile." or "Clears this draft's edits. Other drafts stay.", true)
@@ -374,6 +459,28 @@ local function makePanel(w)
         if v.target and S.session then D.Select({target=v.target,part=v.part}) end
     end,22),305,7,22,22)
     w.section = U.place(U.button(panel, "", parts), 14, 57, 334, 27)
+    w.chips = {}
+    for i = 1, 6 do
+        local chip = api.Chip(panel, "")
+        chip:SetHeight(27)
+        chip:SetScript("OnClick", function(self) pickPart(self.key) end)
+        chip:Hide()
+        w.chips[i] = chip
+    end
+    w.allParts = api.Chip(panel, "All parts  v")
+    w.allParts:SetHeight(27)
+    w.allParts:SetScript("OnClick", parts)
+    w.allParts.tip = "Every part of this frame"
+    w.allParts:Hide()
+    w.mode = U.place(U.button(panel, "", function()
+        S.SetMode(S.Mode() == "basic" and "advanced" or "basic")
+        if S.view then S.view.revealed = nil end
+        S.page = 1
+        S.Render()
+    end), 152, 376, 100, 32)
+    w.mode.detail = "Basic shows the settings most players change. All settings shows every part and setting. Find setting searches all of them."
+    w.more = U.place(U.button(panel, "More", function(self) S.MoreMenu(self) end), 88, 376, 60, 32)
+    w.more.tip = "More tools"
     w.items = {}
     for i = 1, COUNT do w.items[i] = U.makeRow(panel, 125 + (i - 1) * 34) end
     w.colors = S.Colors.make(panel, commit, back)
@@ -383,10 +490,10 @@ local function makePanel(w)
     w.page = U.place(U.text(panel, "small", "CENTER", api.Colors().LABEL), 40, 337, 56, 23)
     w.status = U.place(U.text(panel, "small", "RIGHT"), 131, 330, 216, 37)
     w.status:SetWordWrap(true)
-    w.undo = U.action(panel,"Rewind",function() S.History(false) end,14,376,74,32)
+    w.undo = U.action(panel,"Rewind",function() S.History(false) end,14,376,70,32)
     w.redo = U.action(panel,"Redo",function() S.History(true) end,93,376,57,32)
     w.discard = U.action(panel,"Discard",function() finish("discard") end,155,376,82,32)
-    w.save = U.action(panel,"Save",function() finish("save") end,242,376,106,32)
+    w.save = U.action(panel,"Save",function() finish("save") end,256,376,92,32)
     w.discard.label,w.save.label=w.discard.text,w.save.text
     w.clearDraft=U.action(panel,"Discard draft...",function() review("discard") end,14,376,122,32,
         "Review before discarding all edits")

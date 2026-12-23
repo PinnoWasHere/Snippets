@@ -41,6 +41,24 @@ local function settings(create)
 end
 U.settings = settings
 
+-- Basic shows each part's essential rows. New players start there; anyone
+-- with Snippets data from before keeps the full view they know.
+function S.Mode()
+    local db = settings(true)
+    if db.mode ~= "basic" and db.mode ~= "advanced" then
+        local storage = _G
+        local existing = storage.SnippetsDrafts ~= nil or storage.SnippetsCollection ~= nil
+            or storage.SnippetsClipboard ~= nil or next(db.spots) ~= nil
+        db.mode = existing and "advanced" or "basic"
+    end
+    return db.mode
+end
+
+function S.SetMode(mode)
+    if mode ~= "basic" and mode ~= "advanced" then return end
+    settings(true).mode = mode
+end
+
 function U.remember(frame, key, default)
     local function restore()
         local db = settings(false)
@@ -223,7 +241,15 @@ local function endInput(box)
     box:Hide()
 end
 
+-- A live drag holds each new value without history. Putting the starting
+-- value back drops that hold, so the release can stage one ordinary edit.
+local function settle(control)
+    if control.lived ~= nil and control.live then control.live(control.row, control.row.value) end
+    control.lived = nil
+end
+
 function U.cancelNumber(control)
+    if control.drag then settle(control) end
     control.drag = nil
     control.value:SetScript("OnUpdate", nil)
     if control.input:IsShown() then endInput(control.input) end
@@ -247,6 +273,10 @@ local function drag(control)
     local r = control.row
     control.preview = stepped(r, r.min + fraction * (r.max - r.min))
     showValue(control, control.preview)
+    if control.live and control.preview ~= control.lived then
+        control.lived = control.preview
+        control.live(r, control.preview)
+    end
 end
 
 local function makeNumber(control)
@@ -254,9 +284,19 @@ local function makeNumber(control)
     local dec = U.place(U.button(control, "-"), 0, 0, 26, 26)
     local inc = U.place(U.button(control, "+"), width - 26, 0, 26, 26)
     local field = U.place(U.button(control), 28, 0, width - 56, 26)
+    -- A slider along the field's foot: a faint rail, the accent fill and a
+    -- knob at its end, spanning the same width the drag maps to.
+    local rail = U.box(field, "BORDER", 1, 1, 1, .1)
+    rail:SetPoint("BOTTOMLEFT")
+    rail:SetPoint("BOTTOMRIGHT")
+    rail:SetHeight(3)
     local fill = U.box(field, "ARTWORK", api.Accent())
     fill:SetPoint("BOTTOMLEFT")
-    fill:SetHeight(2)
+    fill:SetHeight(3)
+    local knob = U.box(field, "OVERLAY", .95, .92, .88)
+    knob:SetSize(4, 9)
+    knob:SetPoint("BOTTOM", fill, "BOTTOMRIGHT", 0, 0)
+    control.knob = knob
     local box = CreateFrame("EditBox", nil, control)
     box:SetPoint("TOPLEFT", field)
     box:SetPoint("BOTTOMRIGHT", field)
@@ -286,6 +326,7 @@ local function makeNumber(control)
         drag(control)
         self:SetScript("OnUpdate", nil)
         control.drag = nil
+        settle(control)
         if control.preview then
             control.commit(control.row, control.preview)
         else
@@ -311,7 +352,7 @@ end
 U.makeNumber = makeNumber
 
 local function paintNumber(number, r, commit, enabled)
-    number.row, number.commit = r, commit
+    number.row, number.commit, number.live = r, commit, S.LivePreview
     U.cancelNumber(number)
     number.value.tip = r.label
     number.value.detail = "Drag to adjust or click to type a value. Enter saves."
@@ -365,6 +406,19 @@ end
 function U.gradient(tex, a, b)
     tex:SetColorTexture(1, 1, 1)
     tex:SetGradient("HORIZONTAL", CreateColor(a[1], a[2], a[3], 1), CreateColor(b[1], b[2], b[3], 1))
+end
+
+function U.heading(item, text)
+    item.row, item.choice, item.choose = nil, nil, nil
+    item.tip, item.detail, item.note = nil, nil, nil
+    item.number:Hide()
+    item.field:Hide()
+    item.custom:Hide()
+    item.pick:Hide()
+    U.fit(item.name, text, 176)
+    ink(item.name, api.Colors().LABEL)
+    item.name:Show()
+    item:Show()
 end
 
 function U.choice(item, option, selected, choose)

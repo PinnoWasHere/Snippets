@@ -180,6 +180,8 @@ local first = {
     rep = "rep.enabled rep.height rep.width",
     text = "sizes.title sizes.objective sizes.header sizes.zone media.font",
 }
+-- Basic mode shows exactly these. Tests check every key still exists.
+S.essentials = first
 local rank = {}
 for part, keys in pairs(first) do
     local i = 1
@@ -218,6 +220,71 @@ end
 local editorRows = S.Watch("Targets","Editor.Rows",function(scope,meter)
     return api.SettingRows(scope,meter)
 end,function(scope) return scope end)
+
+-- Headings group a part's rows by what they change. The kind comes from the
+-- row itself, so every component gets the same headings without a table.
+local kinds = { "Show", "Size", "Position", "Colour", "Texture", "Text", "Effects", "Other" }
+local kindOrder = {}
+for i, k in ipairs(kinds) do kindOrder[k] = i end
+function S.RowKind(r)
+    local p, t = r.path:lower(), r.type
+    local leaf = p:match("([^.]+)$") or p
+    if p:find("font") or p:find("text") or p:find("format") or leaf:find("^name") then return "Text" end
+    if t == "color" or t == "gradient" or p:find("colo") or p:find("tint") then return "Colour" end
+    if p:find("glow") or p:find("shadow") or p:find("barfx") or p:find("anim") or p:find("swipe") then return "Effects" end
+    if p:find("media%.") then return "Texture" end
+    if leaf:find("^x$") or leaf:find("^y$") or leaf:find("x$") and #leaf > 1 and leaf:sub(-2, -2):match("%l")
+        and not leaf:find("max") or leaf:find("pos") or leaf:find("anchor") or leaf:find("align")
+        or leaf:find("grow") or leaf:find("^at$") or leaf:find("spot") or leaf:find("attach") then return "Position" end
+    if leaf:find("width") or leaf:find("height") or leaf:find("size") or leaf:find("scale") or leaf:find("gap")
+        or leaf:find("spacing") or leaf:find("pad") or leaf:find("rows") or leaf:find("icons") or leaf:find("columns")
+        or leaf:find("perrow") or leaf:find("px$") or leaf:find("^max") then return "Size" end
+    if t == "toggle" and (leaf:find("^show") or leaf:find("^hide") or leaf:find("enabled")) then return "Show" end
+    return "Other"
+end
+
+-- Group rows under headings, keeping Daylight's order inside each group.
+-- Only lists longer than a page get headings; a short list reads at a glance.
+local function sectioned(list)
+    if #list <= 6 then return list end
+    local groups, order = {}, {}
+    for _, r in ipairs(list) do
+        local k = S.RowKind(r)
+        if not groups[k] then groups[k] = {} order[#order + 1] = k end
+        local g = groups[k]
+        g[#g + 1] = r
+    end
+    if #order < 2 then return list end
+    table.sort(order, function(a, b) return kindOrder[a] < kindOrder[b] end)
+    local out = {}
+    for _, k in ipairs(order) do
+        out[#out + 1] = { heading = true, label = k }
+        for _, r in ipairs(groups[k]) do out[#out + 1] = r end
+    end
+    return out
+end
+
+-- The rows a part shows. Basic keeps the ranked essentials from `first`
+-- plus any row reached through Find setting. A part with no essentials
+-- shows everything, and says so.
+function S.PartRows(v, part)
+    local list = v.groups[part or v.part] or {}
+    v.basicAll = nil
+    if S.Mode() ~= "basic" then return sectioned(list) end
+    local out = {}
+    for _, r in ipairs(list) do
+        if r.priority < 100 or v.revealed and v.revealed[r.path] then out[#out + 1] = r end
+    end
+    if #out == 0 then
+        v.basicAll = true
+        return sectioned(list)
+    end
+    return sectioned(out)
+end
+
+function S.Essential(r)
+    return r.priority ~= nil and r.priority < 100
+end
 
 function S.ReadView(target, part)
     local profile, name = S.Profile()

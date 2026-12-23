@@ -244,8 +244,11 @@ end
 
 function E.Remember(v)
     if not v or v.placeholder or not v.groups[v.part] then return end
-    local row=v.groups[v.part][(S.page-1)*S.rowCount+1]
-    if row then S.session.bookmarks[id(v)]=v.highlight or row.path end
+    local rows=S.PartRows(v)
+    local first=(S.page-1)*S.rowCount+1
+    local row=rows[first]
+    if row and row.heading then row=rows[first+1] end
+    if row and row.path then S.session.bookmarks[id(v)]=v.highlight or row.path end
 end
 
 function E.Locate(v,path)
@@ -253,7 +256,7 @@ function E.Locate(v,path)
     local wanted=path or S.session.bookmarks[id(v)]
     S.page=1
     if not wanted then return true end
-    for i,row in ipairs(v.groups[v.part] or {}) do
+    for i,row in ipairs(S.PartRows(v)) do
         if row.path==wanted then
             S.page=math.ceil(i/S.rowCount)
             v.highlight=path
@@ -268,6 +271,9 @@ function E.Jump(option)
     if not v or not option then return end
     S.sub=nil
     v.part=option.part
+    -- Basic reveals a non-essential row once it is found.
+    v.revealed=v.revealed or {}
+    v.revealed[option.path]=true
     E.Locate(v,option.path)
     S.Render()
 end
@@ -284,6 +290,7 @@ function E.Find(text)
     for _,group in ipairs(v.menu) do
         for _,row in ipairs(v.groups[group.key]) do
             local label=group.text.." / "..row.label
+            if S.Mode()=="basic" and not S.Essential(row) then label=label.."   (Advanced)" end
             local haystack=(label.." "..row.path):lower()
             local match=true
             for term in query:gmatch("%S+") do
@@ -425,6 +432,11 @@ function E.Mount(w)
     w.eyedropper=button(strip,176,0,87,26,"Eyedropper",function() E.Clipboard(true) end)
     w.clipboard=button(strip,268,0,66,26,"Styles",function() E.Clipboard(false) end,"Style clipboard")
     w.clipboard.detail="Try the last 12 copied styles on this part. Available on all characters."
+    -- Lock, Eyedropper and Styles live in the More menu; Find takes the row.
+    search:SetWidth(334)
+    w.lock:Hide()
+    w.eyedropper:Hide()
+    w.clipboard:Hide()
     w.usage=caption(panel,15,90,332,27)
     w.usage:SetText("Linked HUD parts. Some depend on the unit.")
     w.toColor=button(panel,14,376,334,32,"Return to color",S.Menus.back)

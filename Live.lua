@@ -377,6 +377,20 @@ local function planColor(entry, palette, row, value, stops)
     return true
 end
 
+-- One step of a live slider drag. The value is held for the HUD to show and
+-- never enters history; the release stages the edit. Unchanged values and a
+-- closed draft are skipped.
+function S.LivePreview(r, value)
+    local session = S.session
+    if not session or session.busy or ready() or type(value) ~= "number" then return false end
+    local step = { scope = r.scope, path = r.path, pair = r.pair, type = r.type }
+    -- Busy like any draft write, so our own hold isn't read as an outside change.
+    session.busy = true
+    local ok, done, why = pcall(S.PreviewStep, step, r, value)
+    session.busy = false
+    return ok and done, why
+end
+
 function S.Apply(r, value, palette, stops)
     local view = S.view
     local owner = palette and palette.mode or r
